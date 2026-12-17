@@ -46,19 +46,35 @@ The review did find what was missing: the view answered "what happens normally?"
 
 **What Junie did.** It refactored the insight generation so the screen and the report share one source, added print CSS, extended the tests to 13, and checked that a synthetic five-player report fits on one printed page. ([log](docs/junie/03-print-report.md))
 
+## Session 4: the README
+
+**Task to Junie.** Write the project README for a judge or coach arriving cold: what it is, how to run it, how the data stays private, where the evidence is.
+
+**What Junie did.** A clear, well-structured README. The review caught two claims that were not quite true (build credits that left out who wrote the first version, and wording that implied screenshots were raw data). Both were corrected by hand before committing. ([log](docs/junie/04-readme.md))
+
+## Session 5: a judge-ready demo without exposing licensed data
+
+**The problem.** Judges need a working link, but the GRID data licence does not allow redistribution, and the app's model file is built from that data.
+
+**Task to Junie.** Encrypt the model file (PBKDF2 key derivation, AES-GCM) with a small Python script, and teach the web app to fetch the encrypted file and decrypt it in the browser with Web Crypto when a password is entered, with a clear "Wrong password" message and tests on both sides.
+
+**What Junie did.** The encryption script, the in-browser unlock screen, and tests in Python and JavaScript that round-trip a synthetic model. The hosted demo serves only the encrypted file; the password is given to judges in the testing instructions. The live file was downloaded and decrypted independently to confirm it was complete. ([log](docs/junie/05-encrypted-demo.md))
+
+**A tooling lesson.** The Junie CLI on Windows failed with "Incorrect function" when run with no attached input. Piping empty input into it fixed this, and every later session ran unattended.
+
 ## What made the workflow work
 
 1. **Write the spec like a ticket.** Purpose, exact behaviour, edge cases ("show 'not enough games' instead of crashing"), and how to verify. Junie's output tracked the quality of the spec closely.
 2. **Guardrails in every prompt.** No licensed data, no git. The agent works on code; a person decides what gets committed.
 3. **Tests are part of the task, not an afterthought.** Every session ended with Junie running the tests itself, and the tests were rerun independently before committing.
-4. **Review in the real product.** All three sessions were checked in the browser on real data. One review led to a real improvement (targeted bans). Another showed that a suspected bug was not a bug, which is worth knowing before "fixing" correct code.
+4. **Review in the real product.** All five sessions were checked in the browser on real data. One review led to a real improvement (targeted bans). Another showed that a suspected bug was not a bug, which is worth knowing before "fixing" correct code.
 5. **Keep the evidence.** Prompts and logs live in the repository, with local paths stripped out.
 
 ## By the numbers
 
 | | |
 |---|---|
-| Junie sessions | 3 |
-| Tests written by Junie | 8 pytest + 13 node |
-| Features delivered | Series planner, targeted-ban runway (human addition), recent-window default, printable report |
+| Junie sessions | 5 |
+| Tests written by Junie | 11 pytest + 19 node |
+| Features delivered | Series planner, targeted-ban runway (human addition), recent-window default, printable report, README, encrypted demo |
 | Licensed data files read by the agent | 0 |
