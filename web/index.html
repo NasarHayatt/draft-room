@@ -17,6 +17,7 @@
   </nav>
   <div class="window">
     <label>Games since <input type="date" id="since"></label>
+    <button id="allGames">All games</button><button id="recentGames">Last 6 months</button>
     <span id="sampleNote" class="muted"></span>
   </div>
 </header>
@@ -26,6 +27,7 @@
     <div class="pickers">
       <label>Opponent <select id="scoutTeam"></select></label>
       <label>Compare with <select id="scoutUs"></select></label>
+      <button id="printReport">Print report</button>
     </div>
     <div id="scout"></div>
   </section>
@@ -68,6 +70,7 @@
   </section>
 </main>
 <footer class="muted">Built for the Cloud9 x JetBrains Sky's The Limit hackathon. Match data: official GRID esports data, used under the hackathon data licence and loaded locally, never bundled.</footer>
+<div id="printReportContent"></div>
 <script src="app.js"></script>
 </body>
 </html>

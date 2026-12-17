@@ -5,9 +5,9 @@ body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,Seg
 .top{display:flex;flex-wrap:wrap;gap:16px;align-items:center;justify-content:space-between;padding:12px 20px;border-bottom:1px solid var(--line);background:#0e1620;position:sticky;top:0;z-index:5}
 .brand{display:flex;gap:10px;align-items:center}.brand small{display:block;color:var(--muted)}
 .logo{background:var(--blue);color:#001;font-weight:800;border-radius:8px;padding:6px 8px}
-nav button,.pickers button{background:var(--chip);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:7px 12px;cursor:pointer}
+nav button,.pickers button,.window button{background:var(--chip);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:7px 12px;cursor:pointer}
 nav button.on{background:var(--blue);color:#001;border-color:var(--blue);font-weight:600}
-.window{display:flex;gap:10px;align-items:center}
+.window{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
 input,select{background:var(--chip);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:6px 8px;font:inherit}
 main{padding:16px 20px;max-width:1400px;margin:0 auto}
 .view{display:none}.view.on{display:block}
@@ -72,3 +72,25 @@ footer{padding:16px 20px;font-size:12px;text-align:center}
 .planBan{padding:5px 0;border-bottom:1px solid var(--line)}
 @media (max-width:1000px){.boardGrid{grid-template-columns:1fr}.cols{grid-template-columns:1fr}}
 .targetHit{color:var(--warn);font-weight:600}
+#printReportContent{display:none}
+@media print{
+  @page{margin:8mm}
+  body{background:#fff;color:#000;font:8pt/1.2 system-ui,Segoe UI,Roboto,sans-serif}
+  body>header,body>main,body>footer{display:none!important}
+  #printReportContent{display:block;color:#000}
+  #printReportContent *{color:#000!important}
+  #printReportContent h1{font-size:15pt;margin:0 0 2mm}
+  #printReportContent h2{font-size:10pt;margin:0 0 1mm}
+  #printReportContent h3,#printReportContent h4{font-size:8pt;margin:0 0 1mm}
+  #printReportContent p{margin:0 0 1mm}
+  #printReportContent .card{background:#fff;border:1px solid #777;border-radius:0;padding:1.5mm;margin:0 0 1.5mm;break-inside:avoid;page-break-inside:avoid}
+  #printReportContent .insights{display:block;list-style:disc;margin:0;padding-left:4mm}
+  #printReportContent .insights li,#printReportContent .insights li.warn{background:#fff;border:0;padding:0;margin:0 0 1mm}
+  #printReportContent .insights small{display:inline;margin-left:1mm}
+  #printReportContent .reportCols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2mm}
+  #printReportContent .reportBuckets{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:2mm}
+  #printReportContent .planGames{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:2mm}
+  #printReportContent td,#printReportContent th{font-size:8pt;line-height:1.1;padding:0 1mm;border-color:#aaa}
+  #printReportContent .planBan{padding:0 0 1mm;border-color:#aaa}
+  #printReportContent .reportFooter{padding:0;text-align:left;font-size:7pt}
+}

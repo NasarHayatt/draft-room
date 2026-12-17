@@ -7,6 +7,14 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const pct = (x) => `${Math.round(x * 100)}%`;
 const sig = (z) => 1 / (1 + Math.exp(-z));
 
+function recentSince(games) {
+  const latest = games.reduce((date, g) => g.date > date ? g.date : date, '');
+  if (!latest) return '';
+  const date = new Date(`${latest}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() - 180);
+  return date.toISOString().slice(0, 10);
+}
+
 let M = null;          // model.json
 let GAMES = [];        // flat list of games, oldest first
 let CHAMPS = [];       // every champion seen
@@ -61,13 +69,9 @@ const rankBy = (o, k = 'n') => Object.entries(o).sort((a, b) => b[1][k] - a[1][k
 const topCount = (o) => Object.entries(o).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
 
 // ---------- scout ----------
-function renderScout() {
-  const id = $('#scoutTeam').value; const us = $('#scoutUs').value;
-  const p = profile(id);
-  if (!p.games) { $('#scout').innerHTML = '<p class="muted">No games for this team in the chosen window.</p>'; return; }
+function scoutInsights(id, us, p) {
   const n = p.games;
   const bans = rankBy(p.bans).slice(0, 12);
-  const picks = rankBy(p.picks).slice(0, 14);
   const prio = rankBy(p.picks, 'p1').filter(([, v]) => v.p1).slice(0, 10);
   const players = Object.entries(p.players).filter(([pl]) => p.roster.has(pl)).sort((a, b) => b[1].games - a[1].games);
   const h2h = GAMES.filter((g) => g.teams[id] && g.teams[us] && (!S.since || g.date >= S.since));
@@ -76,7 +80,7 @@ function renderScout() {
   const ins = [];
   if (bans[0]) ins.push(`Bans <b>${esc(bans[0][0])}</b> in ${bans[0][1].n} of ${n} games (${pct(bans[0][1].n / n)}), ${bans[0][1].p1} of them in the first ban phase.<small>Plan around losing it, or make them spend a ban elsewhere.</small>`);
   if (prio[0]) ins.push(`First-phase priority: <b>${esc(prio[0][0])}</b>, taken in their first three picks ${prio[0][1].p1} times. Overall they are ${prio[0][1].w}-${prio[0][1].n - prio[0][1].w} with it.<small>A first-phase ban here takes away their most trusted early pick.</small>`);
-  const g1 = Object.keys(p.buckets.G1?.picks || {}); const g3 = p.buckets['G3+'];
+  const g3 = p.buckets['G3+'];
   if (g3 && g3.games >= 3) {
     const newer = topCount(g3.picks).filter(([ch]) => !topCount(p.buckets.G1?.picks || {}).slice(0, 10).some(([x]) => x === ch)).slice(0, 4);
     if (newer.length) ins.push(`Deep in a Fearless series (Game 3+, ${g3.games} games) they turn to <b>${newer.map(([ch, k]) => `${esc(ch)} (${k})`).join(', ')}</b>, champions outside their Game 1 top ten.<small>Prepare for these in Games 3 to 5; they rarely show them early.</small>`);
@@ -88,6 +92,17 @@ function renderScout() {
   const bs = p.side.blue, rs = p.side.red;
   ins.push(`Side: ${bs[1]}-${bs[0] - bs[1]} on blue, ${rs[1]}-${rs[0] - rs[1]} on red.<small>Small samples; treat a gap under ten games as noise.</small>`);
   if (us && us !== id) ins.push(`Head to head with ${esc(teamName(us))}: ${h2h.length ? `${h2hW}-${h2h.length - h2hW} in ${h2h.length} games` : 'no games in this window'}.`);
+  return ins.map((x) => typeof x === 'string' ? `<li>${x}</li>` : `<li class="warn">${x.html}</li>`).join('');
+}
+
+function renderScout() {
+  const id = $('#scoutTeam').value; const us = $('#scoutUs').value;
+  const p = profile(id);
+  if (!p.games) { $('#scout').innerHTML = '<p class="muted">No games for this team in the chosen window.</p>'; return; }
+  const n = p.games;
+  const bans = rankBy(p.bans).slice(0, 12);
+  const picks = rankBy(p.picks).slice(0, 14);
+  const players = Object.entries(p.players).filter(([pl]) => p.roster.has(pl)).sort((a, b) => b[1].games - a[1].games);
 
   const row = (ch, v, extra) => `<tr><td>${esc(ch)}</td><td>${v.n}</td><td><div class="bar"><i style="width:${Math.min(100, (v.n / n) * 100)}%"></i></div></td><td>${pct(v.n / n)}</td>${extra}</tr>`;
   const bucketCol = (k) => {
@@ -100,7 +115,7 @@ function renderScout() {
       <div class="stat"><b>${n}</b><span>games in window</span></div>
       <div class="stat"><b>${p.wins}-${n - p.wins}</b><span>record (${pct(p.wins / n)})</span></div>
       <div class="stat"><b>${gamesOf(id)[0].date} to ${gamesOf(id).at(-1).date}</b><span>dates covered</span></div></div>
-    <ul class="insights">${ins.map((x) => typeof x === 'string' ? `<li>${x}</li>` : `<li class="warn">${x.html}</li>`).join('')}</ul>
+    <ul class="insights">${scoutInsights(id, us, p)}</ul>
     <div class="cards">
       <div class="card"><h3>What they ban</h3><div class="sub">Count and share of their ${n} games. P1 = first ban phase.</div>
         <table><tr><th>Champion</th><th>Bans</th><th></th><th>Share</th><th>P1</th></tr>${bans.map(([c, v]) => row(c, v, `<td>${v.p1}</td>`)).join('')}</table></div>
@@ -234,7 +249,8 @@ function add(c) {
 
 function replaySeries(id) {
   const s = M.series.find((x) => x.id === id); if (!s) return;
-  const g = s.games.find((x) => x.n === Number(B.game)) || s.games[0];
+  const games = s.games.filter((x) => !S.since || x.date >= S.since);
+  const g = games.find((x) => x.n === Number(B.game)) || games[0]; if (!g) return;
   B.game = g.n; $('#boardGame').value = String(g.n);
   B.them = Object.keys(g.teams).find((t) => t !== B.us);
   $('#boardThem').value = B.them;
@@ -244,11 +260,13 @@ function replaySeries(id) {
   renderBoard();
 }
 function fillReplays() {
-  const list = M.series.filter((s) => s.games[0].teams[B.us]).slice().reverse();
+  const list = M.series.map((s) => ({ ...s, games: s.games.filter((g) => g.teams[B.us] && (!S.since || g.date >= S.since)) })).filter((s) => s.games.length).reverse();
+  if (B.replay && !list.some((s) => s.id === B.replay)) { B.replay = ''; B.draft = []; B.used.clear(); }
   $('#boardReplay').innerHTML = '<option value="">(none)</option>' + list.map((s) => {
     const g = s.games[0]; const opp = Object.keys(g.teams).find((t) => t !== B.us);
-    return `<option value="${s.id}">${g.date} vs ${esc(teamName(opp))} (${s.games.length} games)</option>`;
+    return `<option value="${esc(s.id)}">${g.date} vs ${esc(teamName(opp))} (${s.games.length} games)</option>`;
   }).join('');
+  $('#boardReplay').value = B.replay;
 }
 
 // ---------- series planner ----------
@@ -295,13 +313,26 @@ function plannerForecast(id, length) {
   return { players, buckets, forecasts, burned };
 }
 
+function targetedRunwayLine(r, length) {
+  return `If targeted with ${TARGET_BANS} bans every game: out by Game ${r.targetedOut}${r.targetedOut <= length ? ' (inside this series: a ban target)' : ''}`;
+}
+
+function plannerBanPlan(opponent, forecast, length) {
+  return Array.from({ length }, (_, i) => {
+    const n = i + 1; const key = gameBucket(n); const bucket = opponent.buckets[key];
+    if (!bucket || bucket.games < 2) return `<div><h4>Game ${n}</h4><p class="muted">Not enough games in ${key} (team games: ${bucket?.games || 0}).</p></div>`;
+    const bans = topCount(bucket.picks).filter(([ch]) => !forecast.burned[n].has(ch)).slice(0, 3);
+    return `<div><h4>Game ${n} <span class="muted">(${bucket.games} ${key} games)</span></h4>${bans.length ? bans.map(([ch, count]) => `<div class="planBan"><b>${esc(ch)}</b><br><span class="muted">Picked in ${count} of ${bucket.games} ${key} games (${pct(count / bucket.games)}); not forecast burned.</span></div>`).join('') : '<p class="muted">Not enough available picks to suggest bans.</p>'}${bans.length && bans.length < 3 ? '<p class="muted">Not enough available picks for three suggestions.</p>' : ''}</div>`;
+  }).join('');
+}
+
 function renderPlanner() {
   const us = $('#plannerUs').value; const them = $('#plannerThem').value;
   const length = Number($('#plannerLength').value); const opponent = profile(them);
   const forecast = plannerForecast(them, length);
   const runway = (id) => {
     const rows = plannerRunway(id);
-    return `<div><h4>${esc(teamName(id))}</h4>${rows.length ? rows.map((r) => r.games < 2 ? `<div class="player"><b>${esc(r.player)}</b> Not enough games (${r.games} player game).</div>` : `<div class="player ${r.outGame <= length ? 'runwayWarn' : ''}"><b>${esc(r.player)}</b> ${r.comfort} comfort champions in ${r.games} player games; out by Game ${r.outGame} ${r.outGame <= length ? '<strong>(short runway)</strong>' : ''}<br><span class="muted">${r.bans} comfort-champion bans in ${r.games} player games = ${r.expectedBans.toFixed(2)} expected bans per game<br><span class="${r.targetedOut <= length ? 'targetHit' : 'muted'}">If targeted with ${TARGET_BANS} bans every game: out by Game ${r.targetedOut}${r.targetedOut <= length ? ' (inside this series: a ban target)' : ''}</span></span></div>`).join('') : '<p class="muted">Not enough games to identify a roster.</p>'}</div>`;
+    return `<div><h4>${esc(teamName(id))}</h4>${rows.length ? rows.map((r) => r.games < 2 ? `<div class="player"><b>${esc(r.player)}</b> Not enough games (${r.games} player game).</div>` : `<div class="player ${r.outGame <= length ? 'runwayWarn' : ''}"><b>${esc(r.player)}</b> ${r.comfort} comfort champions in ${r.games} player games; out by Game ${r.outGame} ${r.outGame <= length ? '<strong>(short runway)</strong>' : ''}<br><span class="muted">${r.bans} comfort-champion bans in ${r.games} player games = ${r.expectedBans.toFixed(2)} expected bans per game<br><span class="${r.targetedOut <= length ? 'targetHit' : 'muted'}">${targetedRunwayLine(r, length)}</span></span></div>`).join('') : '<p class="muted">Not enough games to identify a roster.</p>'}</div>`;
   };
   const burned = forecast.players.map((pl) => {
     const selections = [1, 2].map((n) => {
@@ -316,18 +347,37 @@ function renderPlanner() {
     }).join('');
     return `<div class="player"><b>${esc(pl)}</b>${selections}</div>`;
   }).join('') || '<p class="muted">Not enough games to identify a roster.</p>';
-  const plans = Array.from({ length }, (_, i) => {
-    const n = i + 1; const key = gameBucket(n); const bucket = opponent.buckets[key];
-    if (!bucket || bucket.games < 2) return `<div><h4>Game ${n}</h4><p class="muted">Not enough games in ${key} (team games: ${bucket?.games || 0}).</p></div>`;
-    const bans = topCount(bucket.picks).filter(([ch]) => !forecast.burned[n].has(ch)).slice(0, 3);
-    return `<div><h4>Game ${n} <span class="muted">(${bucket.games} ${key} games)</span></h4>${bans.length ? bans.map(([ch, count]) => `<div class="planBan"><b>${esc(ch)}</b><br><span class="muted">Picked in ${count} of ${bucket.games} ${key} games (${pct(count / bucket.games)}); not forecast burned.</span></div>`).join('') : '<p class="muted">Not enough available picks to suggest bans.</p>'}${bans.length && bans.length < 3 ? '<p class="muted">Not enough available picks for three suggestions.</p>' : ''}</div>`;
-  }).join('');
+  const plans = plannerBanPlan(opponent, forecast, length);
   $('#planner').innerHTML = `<p class="plannerIntro">Fearless locks every picked champion for both teams in later games; bans last only one game. For runway, a comfort champion has at least two player games in this window. We subtract the average opposing bans of that player's comfort champions per player game, assuming those bans keep hitting remaining comfort picks, then use one comfort pick per game; the first game with less than one expected pick left is the out game. Shared champions can count against more than one player. The burn forecast takes each roster player's most frequent available pick in each game bucket, breaking clashes by pick share; it only forecasts opponent picks, not ours. Games 3 and later reuse the G3+ bucket. Estimates require at least two player games for runway and player forecasts, or two team games in the bucket for ban suggestions. These are estimates, not guaranteed picks. The second runway line asks a coach's question: if we spend 3 of our 5 bans on this player every game, in which game do they run out of comfort picks?</p>
     <div class="plannerCards">
       <div class="card"><h3>Pool runway</h3><div class="sub">Current rosters from each team's last five games in the window. Short runway means the player is expected to run out during this series.</div><div class="runwayTeams">${runway(us)}${runway(them)}</div></div>
       <div class="card"><h3>What they will have burned</h3><div class="sub">Projected opponent picks by Game 3, with each champion's share of that player's games in each bucket.</div>${burned}</div>
       <div class="card"><h3>Ban plan by game</h3><div class="sub">Highest opponent pick shares in the matching bucket, excluding previously forecast opponent picks. Bans do not carry over.</div><div class="planGames">${plans}</div></div>
     </div>`;
+}
+
+// ---------- printable report ----------
+function renderReport(id, us) {
+  const p = profile(id); const n = p.games;
+  const latest = GAMES.reduce((date, g) => g.date > date ? g.date : date, '');
+  const windowLabel = `${S.since ? `Since ${esc(S.since)}` : 'All games'}${latest ? ` (data through ${esc(latest)})` : ''}`;
+  const table = (title, rows) => `<div><h3>${title}</h3><table><tr><th>Champion</th><th>Count</th><th>Share of ${n} games</th></tr>${rows.length ? rows.map(([ch, v]) => `<tr><td>${esc(ch)}</td><td>${v.n}</td><td>${pct(v.n / n)}</td></tr>`).join('') : '<tr><td colspan="3">No games</td></tr>'}</table></div>`;
+  const buckets = [['G1', 'Game 1'], ['G2', 'Game 2'], ['G3+', 'Game 3+']].map(([key, label]) => {
+    const b = p.buckets[key];
+    return `<div><h3>${label} (${b?.games || 0} games)</h3>${b ? topCount(b.picks).slice(0, 5).map(([ch, count]) => `<div>${esc(ch)}: ${count} / ${b.games}</div>`).join('') || '<div>No picks</div>' : '<div>No games</div>'}</div>`;
+  }).join('');
+  const players = Object.entries(p.players).filter(([pl]) => p.roster.has(pl)).sort((a, b) => b[1].games - a[1].games);
+  const pools = players.map(([pl, v]) => `<div><b>${esc(pl)}</b> (${v.games} player games): ${rankBy(v.champs).slice(0, 6).map(([ch, x]) => `${esc(ch)} ${x.n}`).join(', ')}</div>`).join('') || '<p>Not enough games to identify a roster.</p>';
+  const runway = plannerRunway(id).map((r) => `<div><b>${esc(r.player)}</b> (${r.games} player games): ${r.games < 2 ? 'Not enough games for a runway estimate.' : `${r.comfort} comfort champions; ${targetedRunwayLine(r, 5)}.`}</div>`).join('') || '<p>Not enough games to identify a roster.</p>';
+  return `<h1>${esc(teamName(id))} scouting report</h1>
+    <p>${windowLabel} | ${n} games | Record ${p.wins}-${n - p.wins}${n ? ` (${pct(p.wins / n)})` : ''}</p>
+    <div class="card"><h2>Key insights</h2>${n ? `<ul class="insights">${scoutInsights(id, us, p)}</ul>` : '<p>No games for this team in the chosen window.</p>'}</div>
+    <div class="card reportCols">${table('Top 8 bans', rankBy(p.bans).slice(0, 8))}${table('Top 8 picks', rankBy(p.picks).slice(0, 8))}</div>
+    <div class="card"><h2>Fearless shift: top 5 picks</h2><div class="reportBuckets">${buckets}</div></div>
+    <div class="card"><h2>Current roster player pools (top 6 champions, games)</h2>${pools}</div>
+    <div class="card"><h2>Best-of-5 ban plan: ${esc(teamName(us))} vs ${esc(teamName(id))}</h2><p>Highest opponent pick shares in each bucket, excluding forecast opponent picks; bans do not carry over.</p><div class="planGames">${plannerBanPlan(p, plannerForecast(id, 5), 5)}</div></div>
+    <div class="card"><h2>Targeted-ban runway</h2><p>Comfort champions have at least two player games in this window.</p>${runway}</div>
+    <footer class="reportFooter">Generated by Draft Room. Every number shows its sample size.</footer>`;
 }
 
 // ---------- method ----------
@@ -370,6 +420,8 @@ function refresh() {
 
 async function main() {
   try { await load(); } catch (e) { document.querySelector('main').innerHTML = `<p>${esc(e.message)}</p>`; return; }
+  const recent = recentSince(GAMES);
+  S.since = recent; $('#since').value = recent;
   const c9 = Object.keys(M.teams).find((id) => /cloud9/i.test(teamName(id))) || Object.keys(M.teams)[0];
   const lastOpp = GAMES.filter((g) => g.teams[c9]).at(-1);
   const opp = lastOpp ? Object.keys(lastOpp.teams).find((t) => t !== c9) : Object.keys(M.teams)[1];
@@ -384,7 +436,15 @@ async function main() {
     document.querySelectorAll('.view').forEach((v) => v.classList.toggle('on', v.id === `view-${S.view}`));
     refresh();
   }));
-  $('#since').addEventListener('change', (e) => { S.since = e.target.value; refresh(); });
+  const setSince = (date) => {
+    S.since = date; $('#since').value = date; fillReplays();
+    if (B.replay) replaySeries(B.replay);
+    refresh();
+  };
+  $('#since').addEventListener('change', (e) => setSince(e.target.value));
+  $('#allGames').addEventListener('click', () => setSince(''));
+  $('#recentGames').addEventListener('click', () => setSince(recent));
+  $('#printReport').addEventListener('click', () => { $('#printReportContent').innerHTML = renderReport($('#scoutTeam').value, $('#scoutUs').value); window.print(); });
   $('#scoutTeam').addEventListener('change', refresh); $('#scoutUs').addEventListener('change', refresh);
   $('#plannerUs').addEventListener('change', refresh); $('#plannerThem').addEventListener('change', refresh); $('#plannerLength').addEventListener('change', refresh);
   $('#boardUs').addEventListener('change', (e) => { B.us = e.target.value; fillReplays(); renderBoard(); });
