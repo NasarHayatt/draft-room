@@ -34,3 +34,7 @@ Open http://127.0.0.1:8899/web/. Set `STL_DATA_DIR` if the data lives somewhere 
 - `web/` is a static app: opponent scouting, a Fearless draft board with live suggestions, and a page that shows how accurate the model is.
 
 Everything in `data/` is derived from the licensed match data and is git-ignored.
+
+## Licence
+
+The source code is MIT licensed (see `LICENSE`). The match data is not part of this repository and is licensed separately by Cloud9 Esports, Inc. and GRID.
