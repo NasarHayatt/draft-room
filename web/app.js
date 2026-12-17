@@ -1,4 +1,5 @@
 'use strict';
+const TARGET_BANS = 3; // bans a team can aim at one player per game and still ban for the rest of the draft
 // Draft Room. Everything is computed in the browser from model.json so every filter is live.
 
 const $ = (s) => document.querySelector(s);
@@ -190,7 +191,7 @@ function renderBoard() {
   $('#board').innerHTML = col('blue') + col('red');
   $('#winbar').innerHTML = `<div class="muted" style="font-size:12px;margin-bottom:6px">Model win chance for ${esc(teamName(B.us))} (team strength + draft so far). Numbers next to picks: change in our chance, in points.</div>
     <div class="wb"><div class="b" style="width:${(B.side === 'blue' ? wp : 1 - wp) * 100}%">${esc(teamName(sideTeam('blue')))} ${pct(B.side === 'blue' ? wp : 1 - wp)}</div><div class="r">${pct(B.side === 'blue' ? 1 - wp : wp)} ${esc(teamName(sideTeam('red')))}</div></div>
-    <div class="muted" style="font-size:12px;margin-top:6px">Tested on 336 later games it never saw: right ${pct(M.winModel.evaluation.model.accuracy)} of the time. The draft moves it only a little; see "How sure are we?".</div>`;
+    <div class="muted" style="font-size:12px;margin-top:6px">Tested on 336 later games it never saw: right ${pct(M.winModel.evaluation.model.accuracy)} of the time. Draft choices barely move it; see "How sure are we?".</div>`;
 
   let advice = '';
   if (next >= 20) {
@@ -250,6 +251,85 @@ function fillReplays() {
   }).join('');
 }
 
+// ---------- series planner ----------
+const gameBucket = (n) => n === 1 ? 'G1' : n === 2 ? 'G2' : 'G3+';
+
+function plannerRunway(id) {
+  const p = profile(id); const gs = gamesOf(id);
+  return Object.entries(p.players).filter(([pl]) => p.roster.has(pl)).map(([pl, v]) => {
+    const comfort = new Set(Object.entries(v.champs).filter(([, x]) => x.n >= 2).map(([ch]) => ch));
+    const played = gs.filter((g) => g.actions.some((a) => a.team === id && a.type === 'pick' && a.player === pl));
+    const bans = played.reduce((sum, g) => sum + g.actions.filter((a) => a.team !== id && a.type === 'ban' && comfort.has(a.champ)).length, 0);
+    const expectedBans = played.length ? Math.max(0, bans / played.length) : 0;
+    return { player: pl, games: played.length, comfort: comfort.size, bans, expectedBans, outGame: Math.max(1, Math.floor(comfort.size - expectedBans) + 1), targetedOut: Math.max(1, Math.floor(comfort.size - TARGET_BANS) + 1) };
+  }).sort((a, b) => a.outGame - b.outGame || a.player.localeCompare(b.player));
+}
+
+function plannerForecast(id, length) {
+  const p = profile(id); const players = [...p.roster].filter((pl) => p.players[pl]);
+  const buckets = {};
+  for (const g of gamesOf(id)) {
+    const bucket = (buckets[gameBucket(g.n)] ??= {});
+    for (const a of g.actions) {
+      if (a.team !== id || a.type !== 'pick' || !players.includes(a.player)) continue;
+      const player = (bucket[a.player] ??= { games: 0, picks: {} });
+      player.games += 1;
+      player.picks[a.champ] = (player.picks[a.champ] || 0) + 1;
+    }
+  }
+  const forecasts = {}; const burned = { 1: new Set() };
+  for (let n = 1; n < length; n++) {
+    const bucket = buckets[gameBucket(n)] || {}; const candidates = [];
+    for (const pl of players) {
+      const sample = bucket[pl]; if (!sample || sample.games < 2) continue;
+      for (const [champ, count] of Object.entries(sample.picks)) candidates.push({ player: pl, champ, count, games: sample.games });
+    }
+    candidates.sort((a, b) => b.count / b.games - a.count / a.games || b.count - a.count || a.player.localeCompare(b.player) || a.champ.localeCompare(b.champ));
+    const used = new Set(burned[n]); const picks = {};
+    for (const c of candidates) {
+      if (picks[c.player] || used.has(c.champ)) continue;
+      picks[c.player] = c; used.add(c.champ);
+    }
+    forecasts[n] = picks; burned[n + 1] = used;
+  }
+  return { players, buckets, forecasts, burned };
+}
+
+function renderPlanner() {
+  const us = $('#plannerUs').value; const them = $('#plannerThem').value;
+  const length = Number($('#plannerLength').value); const opponent = profile(them);
+  const forecast = plannerForecast(them, length);
+  const runway = (id) => {
+    const rows = plannerRunway(id);
+    return `<div><h4>${esc(teamName(id))}</h4>${rows.length ? rows.map((r) => r.games < 2 ? `<div class="player"><b>${esc(r.player)}</b> Not enough games (${r.games} player game).</div>` : `<div class="player ${r.outGame <= length ? 'runwayWarn' : ''}"><b>${esc(r.player)}</b> ${r.comfort} comfort champions in ${r.games} player games; out by Game ${r.outGame} ${r.outGame <= length ? '<strong>(short runway)</strong>' : ''}<br><span class="muted">${r.bans} comfort-champion bans in ${r.games} player games = ${r.expectedBans.toFixed(2)} expected bans per game<br><span class="${r.targetedOut <= length ? 'targetHit' : 'muted'}">If targeted with ${TARGET_BANS} bans every game: out by Game ${r.targetedOut}${r.targetedOut <= length ? ' (inside this series: a ban target)' : ''}</span></span></div>`).join('') : '<p class="muted">Not enough games to identify a roster.</p>'}</div>`;
+  };
+  const burned = forecast.players.map((pl) => {
+    const selections = [1, 2].map((n) => {
+      const pick = forecast.forecasts[n]?.[pl]; const sample = forecast.buckets[gameBucket(n)]?.[pl];
+      if (!sample || sample.games < 2) return `<div>Game ${n}: not enough games for a forecast (player games: ${sample?.games || 0}).</div>`;
+      if (!pick) return `<div>Game ${n}: no available forecast (${sample.games} player games).</div>`;
+      const shares = [1, 2].map((k) => {
+        const b = forecast.buckets[gameBucket(k)]?.[pl]; const count = b?.picks[pick.champ] || 0;
+        return b ? `G${k}: ${count}/${b.games} (${pct(count / b.games)})` : `G${k}: not enough games`;
+      });
+      return `<div>Game ${n}: <b>${esc(pick.champ)}</b> <span class="muted">${shares.join('; ')}</span></div>`;
+    }).join('');
+    return `<div class="player"><b>${esc(pl)}</b>${selections}</div>`;
+  }).join('') || '<p class="muted">Not enough games to identify a roster.</p>';
+  const plans = Array.from({ length }, (_, i) => {
+    const n = i + 1; const key = gameBucket(n); const bucket = opponent.buckets[key];
+    if (!bucket || bucket.games < 2) return `<div><h4>Game ${n}</h4><p class="muted">Not enough games in ${key} (team games: ${bucket?.games || 0}).</p></div>`;
+    const bans = topCount(bucket.picks).filter(([ch]) => !forecast.burned[n].has(ch)).slice(0, 3);
+    return `<div><h4>Game ${n} <span class="muted">(${bucket.games} ${key} games)</span></h4>${bans.length ? bans.map(([ch, count]) => `<div class="planBan"><b>${esc(ch)}</b><br><span class="muted">Picked in ${count} of ${bucket.games} ${key} games (${pct(count / bucket.games)}); not forecast burned.</span></div>`).join('') : '<p class="muted">Not enough available picks to suggest bans.</p>'}${bans.length && bans.length < 3 ? '<p class="muted">Not enough available picks for three suggestions.</p>' : ''}</div>`;
+  }).join('');
+  $('#planner').innerHTML = `<p class="plannerIntro">Fearless locks every picked champion for both teams in later games; bans last only one game. For runway, a comfort champion has at least two player games in this window. We subtract the average opposing bans of that player's comfort champions per player game, assuming those bans keep hitting remaining comfort picks, then use one comfort pick per game; the first game with less than one expected pick left is the out game. Shared champions can count against more than one player. The burn forecast takes each roster player's most frequent available pick in each game bucket, breaking clashes by pick share; it only forecasts opponent picks, not ours. Games 3 and later reuse the G3+ bucket. Estimates require at least two player games for runway and player forecasts, or two team games in the bucket for ban suggestions. These are estimates, not guaranteed picks. The second runway line asks a coach's question: if we spend 3 of our 5 bans on this player every game, in which game do they run out of comfort picks?</p>
+    <div class="plannerCards">
+      <div class="card"><h3>Pool runway</h3><div class="sub">Current rosters from each team's last five games in the window. Short runway means the player is expected to run out during this series.</div><div class="runwayTeams">${runway(us)}${runway(them)}</div></div>
+      <div class="card"><h3>What they will have burned</h3><div class="sub">Projected opponent picks by Game 3, with each champion's share of that player's games in each bucket.</div>${burned}</div>
+      <div class="card"><h3>Ban plan by game</h3><div class="sub">Highest opponent pick shares in the matching bucket, excluding previously forecast opponent picks. Bans do not carry over.</div><div class="planGames">${plans}</div></div>
+    </div>`;
+}
+
 // ---------- method ----------
 function renderMethod() {
   const e = M.winModel.evaluation;
@@ -263,7 +343,7 @@ function renderMethod() {
       ${k('Coin flip', pct(e.coinFlip.accuracy), `log loss ${e.coinFlip.logLoss}`)}
       ${k('Blue side wins', pct(e.blueWinRate), 'in the training games')}
     </div>
-    <p><b>What this means for a coach:</b> in pro play, who the teams are explains most of the result. The draft adds a small, real edge (lower log loss than team strength alone) but should not be read as a verdict. That is why Draft Room leads with scouting evidence and Fearless pool pressure, and shows the win chance as one signal among several.</p>
+    <p><b>What this means for a coach:</b> in pro play, who the teams are explains most of the result. On games it never saw, adding draft features did not measurably beat team strength alone, so the win chance should never be read as a verdict. That is why Draft Room leads with scouting evidence and Fearless pool pressure, and shows the win chance as one signal among several.</p>
     <h3>Calibration on unseen games</h3>
     <table><tr><th>Predicted range</th><th>Games</th><th>Predicted average</th><th>Actual win rate</th></tr>${e.calibration.map((c) => `<tr><td>${pct(c.from)} to ${pct(c.to)}</td><td>${c.games}</td><td>${pct(c.predicted)}</td><td>${pct(c.actual)}</td></tr>`).join('')}</table>
     <h3>Data notes</h3>
@@ -284,6 +364,7 @@ function refresh() {
   $('#sampleNote').textContent = `${n} games in window`;
   if (S.view === 'scout') renderScout();
   if (S.view === 'board') renderBoard();
+  if (S.view === 'planner') renderPlanner();
   if (S.view === 'method') renderMethod();
 }
 
@@ -294,6 +375,7 @@ async function main() {
   const opp = lastOpp ? Object.keys(lastOpp.teams).find((t) => t !== c9) : Object.keys(M.teams)[1];
   teamOptions($('#scoutTeam'), opp); teamOptions($('#scoutUs'), c9);
   teamOptions($('#boardUs'), c9); teamOptions($('#boardThem'), opp);
+  teamOptions($('#plannerUs'), c9); teamOptions($('#plannerThem'), opp);
   B.us = c9; B.them = opp;
   fillReplays();
   document.querySelectorAll('#tabs button').forEach((b) => b.addEventListener('click', () => {
@@ -304,6 +386,7 @@ async function main() {
   }));
   $('#since').addEventListener('change', (e) => { S.since = e.target.value; refresh(); });
   $('#scoutTeam').addEventListener('change', refresh); $('#scoutUs').addEventListener('change', refresh);
+  $('#plannerUs').addEventListener('change', refresh); $('#plannerThem').addEventListener('change', refresh); $('#plannerLength').addEventListener('change', refresh);
   $('#boardUs').addEventListener('change', (e) => { B.us = e.target.value; fillReplays(); renderBoard(); });
   $('#boardThem').addEventListener('change', (e) => { B.them = e.target.value; renderBoard(); });
   $('#boardSide').addEventListener('change', (e) => { B.side = e.target.value; renderBoard(); });

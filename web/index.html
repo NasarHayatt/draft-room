@@ -12,6 +12,7 @@
   <nav id="tabs">
     <button data-view="scout" class="on">Scout an opponent</button>
     <button data-view="board">Fearless draft board</button>
+    <button data-view="planner">Series planner</button>
     <button data-view="method">How sure are we?</button>
   </nav>
   <div class="window">
@@ -51,6 +52,15 @@
     </div>
     <input id="search" placeholder="Find a champion" autocomplete="off">
     <div id="pool"></div>
+  </section>
+
+  <section id="view-planner" class="view">
+    <div class="pickers">
+      <label>Us <select id="plannerUs"></select></label>
+      <label>Opponent <select id="plannerThem"></select></label>
+      <label>Series <select id="plannerLength"><option value="3">Best of 3</option><option value="5">Best of 5</option></select></label>
+    </div>
+    <div id="planner"></div>
   </section>
 
   <section id="view-method" class="view">
