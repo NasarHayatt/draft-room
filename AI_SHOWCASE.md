@@ -62,19 +62,25 @@ The review did find what was missing: the view answered "what happens normally?"
 
 **A tooling lesson.** The Junie CLI on Windows failed with "Incorrect function" when run with no attached input. Piping empty input into it fixed this, and every later session ran unattended.
 
+## Session 6: links a coach can send
+
+**Task to Junie.** Put the whole screen state (view, teams, game, Fearless locks, the draft so far) in the page address, with a "Copy link" button on every view, so a coach can send the exact draft to the staff chat.
+
+**What Junie did.** Pure encode and decode functions with 8 new tests (round trips, unknown teams, malformed links, champion names with spaces and apostrophes), plus the buttons and a clipboard fallback. Checked by opening a replayed Game 3 link in a fresh page: the full draft came back. ([log](docs/junie/06-share-links.md))
+
 ## What made the workflow work
 
 1. **Write the spec like a ticket.** Purpose, exact behaviour, edge cases ("show 'not enough games' instead of crashing"), and how to verify. Junie's output tracked the quality of the spec closely.
 2. **Guardrails in every prompt.** No licensed data, no git. The agent works on code; a person decides what gets committed.
 3. **Tests are part of the task, not an afterthought.** Every session ended with Junie running the tests itself, and the tests were rerun independently before committing.
-4. **Review in the real product.** All five sessions were checked in the browser on real data. One review led to a real improvement (targeted bans). Another showed that a suspected bug was not a bug, which is worth knowing before "fixing" correct code.
+4. **Review in the real product.** All six sessions were checked in the browser on real data. One review led to a real improvement (targeted bans). Another showed that a suspected bug was not a bug, which is worth knowing before "fixing" correct code.
 5. **Keep the evidence.** Prompts and logs live in the repository, with local paths stripped out.
 
 ## By the numbers
 
 | | |
 |---|---|
-| Junie sessions | 5 |
-| Tests written by Junie | 11 pytest + 19 node |
-| Features delivered | Series planner, targeted-ban runway (human addition), recent-window default, printable report, README, encrypted demo |
+| Junie sessions | 6 |
+| Tests written by Junie | 11 pytest + 27 node |
+| Features delivered | Series planner, targeted-ban runway (human addition), recent-window default, printable report, README, encrypted demo, share links |
 | Licensed data files read by the agent | 0 |

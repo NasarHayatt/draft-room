@@ -150,7 +150,7 @@ test('planner tab uses board defaults and responds to series and date changes', 
   const views = tabs.map((tab) => ({ id: `view-${tab.dataset.view}`, classList: { toggle() {} } }));
   context.document = { querySelector: node, querySelectorAll: (selector) => selector === '#tabs button' ? tabs : views };
   let printed = 0;
-  context.window = { print() { printed += 1; } };
+  context.window = { location: { hash: '' }, history: { replaceState(state, title, hash) { context.window.location.hash = hash; } }, print() { printed += 1; } };
   vm.runInContext('load = async () => { M = bootstrap.model; GAMES = bootstrap.games; };', context);
   await vm.runInContext('main()', context);
   assert.equal(node('#plannerUs').value, node('#boardUs').value);

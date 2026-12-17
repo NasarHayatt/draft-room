@@ -21,6 +21,68 @@ let CHAMPS = [];       // every champion seen
 const S = { since: '', view: 'scout' };
 const B = { us: null, them: null, side: 'blue', game: 1, used: new Set(), draft: [], replay: '' };
 
+// ---------- share links ----------
+function stateToHash(state) {
+  const pairs = [];
+  const put = (key, value) => pairs.push(`${key}=${encodeURIComponent(value ?? '')}`);
+  const list = (key, values) => pairs.push(`${key}=${values.map((value) => encodeURIComponent(value || '')).join(',')}`);
+  put('view', state.view);
+  if (state.view === 'scout') { put('team', state.team); put('us', state.us); }
+  if (state.view === 'planner') { put('us', state.us); put('them', state.them); put('length', state.length); }
+  if (state.view === 'board') {
+    put('us', state.us); put('them', state.them); put('side', state.side); put('game', state.game);
+    list('used', Array.from(state.used || []));
+    list('draft', Array.from({ length: 20 }, (_, i) => state.draft?.[i] || ''));
+    if (state.replay) put('replay', state.replay);
+    if (state.search) put('search', state.search);
+  }
+  put('since', state.since);
+  return `#${pairs.join('&')}`;
+}
+
+function hashToState(hash, model) {
+  if (typeof hash !== 'string' || !hash.startsWith('#') || hash.length === 1) return {};
+  const params = Object.create(null);
+  const decode = (value) => decodeURIComponent(value.replace(/\+/g, ' '));
+  try {
+    for (const pair of hash.slice(1).split('&')) {
+      const i = pair.indexOf('=');
+      if (i < 1) return {};
+      const key = decode(pair.slice(0, i)); const raw = pair.slice(i + 1);
+      decode(raw);
+      if (Object.hasOwn(params, key)) return {};
+      params[key] = raw;
+    }
+    const get = (key) => params[key] === undefined ? undefined : decode(params[key]);
+    const view = get('view');
+    if (!['scout', 'board', 'planner', 'method'].includes(view)) return {};
+    const state = { view };
+    const team = (key) => { const id = get(key); if (id && Object.hasOwn(model?.teams || {}, id)) state[key] = id; };
+    if (view === 'scout') { team('team'); team('us'); }
+    if (view === 'board' || view === 'planner') { team('us'); team('them'); }
+    const since = get('since');
+    if (since === '' || (/^\d{4}-\d{2}-\d{2}$/.test(since || '') && !Number.isNaN(Date.parse(`${since}T00:00:00Z`)) && new Date(`${since}T00:00:00Z`).toISOString().slice(0, 10) === since)) state.since = since;
+    if (view === 'planner' && ['3', '5'].includes(get('length'))) state.length = Number(get('length'));
+    if (view === 'board') {
+      if (['blue', 'red'].includes(get('side'))) state.side = get('side');
+      if (['1', '2', '3', '4', '5'].includes(get('game'))) state.game = Number(get('game'));
+      const champs = new Set(Object.keys(model?.winModel?.champForm || {}));
+      for (const series of model?.series || []) for (const game of series.games || []) for (const action of game.actions || []) if (action.champ) champs.add(action.champ);
+      const known = (champ) => champ && champs.has(champ) ? champ : '';
+      if (params.used !== undefined) state.used = params.used.split(',').map(decode).map(known).filter(Boolean);
+      if (params.draft !== undefined) {
+        state.draft = params.draft.split(',').slice(0, 20).map(decode).map(known);
+        while (state.draft.length && !state.draft.at(-1)) state.draft.pop();
+      }
+      const replay = get('replay');
+      if (replay && model?.series?.some((s) => s.id === replay)) state.replay = replay;
+      const search = get('search');
+      if (search) state.search = search;
+    }
+    return state;
+  } catch (e) { return {}; }
+}
+
 // ---------- data ----------
 async function decryptModel(envelope, password) {
   if (envelope.v !== 1 || envelope.kdf !== 'pbkdf2-sha256' || envelope.iter !== 310000) throw new Error('Unsupported encrypted model format');
@@ -194,6 +256,7 @@ function winProb(draft) {
   const elo = (t) => M.winModel.elo[t] ?? 1500;
   const form = { [blue]: 0, [red]: 0 }; const comf = { [blue]: [], [red]: [] };
   draft.forEach((ch, i) => {
+    if (!ch) return;
     const s = slotInfo(i); if (s.type !== 'pick') return;
     const t = s.side === 'blue' ? blue : red;
     form[t] += (M.winModel.champForm[ch] ?? 0.5) - 0.5;
@@ -236,7 +299,8 @@ function ourPicks() {
   return CHAMPS.filter((c) => !unavailable(c)).map((c) => {
     const v = p.picks[c] || { n: 0, w: 0 };
     const comfort = rosterComfort(B.us, c);
-    const after = winProb([...B.draft, c]);
+    const draft = B.draft.slice(); draft[nextSlot()] = c;
+    const after = winProb(draft);
     const score = (v.n / g) * (0.5 + (v.w + 1) / (v.n + 2)) + 0.25 * comfort + 2 * (after - base) + 0.3 * (threat.get(c) || 0);
     const why = [];
     if (v.n) why.push(`we picked it ${v.n} times, won ${v.w}`);
@@ -246,8 +310,10 @@ function ourPicks() {
   }).sort((a, b) => b.score - a.score);
 }
 
+const nextSlot = () => { const i = B.draft.findIndex((ch) => !ch); return i < 0 ? B.draft.length : i; };
+
 function renderBoard() {
-  const next = B.draft.length;
+  const next = nextSlot();
   const wp = winProb(B.draft);
   const sideTeam = (side) => (side === B.side ? B.us : B.them);
   const col = (side) => `<div class="side ${side}"><h3>${esc(teamName(sideTeam(side)))} <span class="muted">${side}</span></h3><div class="slots">${M.order.map((_, i) => i).filter((i) => slotInfo(i).side === side).map((i) => {
@@ -285,6 +351,7 @@ function renderBoard() {
   $('#used').innerHTML = [...B.used].sort().map((c) => `<span class="chip" data-c="${esc(c)}" style="cursor:pointer">${esc(c)} <em>x</em></span>`).join('') || '<span class="muted">Game 1: nothing used yet.</span>';
   document.querySelectorAll('#used .chip').forEach((el) => el.addEventListener('click', () => { B.used.delete(el.dataset.c); renderBoard(); }));
   renderPool();
+  syncHash();
 }
 function renderPool() {
   const q = $('#search').value.trim().toLowerCase();
@@ -296,8 +363,9 @@ function renderPool() {
   }));
 }
 function add(c) {
-  if (unavailable(c) || B.draft.length >= 20) return;
-  B.draft.push(c); renderBoard();
+  const next = nextSlot();
+  if (unavailable(c) || next >= 20) return;
+  B.draft[next] = c; renderBoard();
 }
 
 function replaySeries(id) {
@@ -458,6 +526,32 @@ function renderMethod() {
 }
 
 // ---------- wiring ----------
+function currentViewState() {
+  const state = { view: S.view, since: S.since };
+  if (S.view === 'scout') Object.assign(state, { team: $('#scoutTeam').value, us: $('#scoutUs').value });
+  if (S.view === 'planner') Object.assign(state, { us: $('#plannerUs').value, them: $('#plannerThem').value, length: Number($('#plannerLength').value) });
+  if (S.view === 'board') Object.assign(state, { us: B.us, them: B.them, side: B.side, game: B.game, used: B.used, draft: B.draft, replay: B.replay, search: $('#search').value });
+  return state;
+}
+function syncHash() {
+  const hash = stateToHash(currentViewState());
+  if (window.location.hash !== hash) window.history.replaceState(window.history.state, '', hash);
+}
+async function copyLink(feedback) {
+  clearTimeout(feedback.copyTimer);
+  feedback.textContent = '';
+  syncHash();
+  try {
+    if (!navigator.clipboard?.writeText) throw new Error('Clipboard unavailable');
+    await navigator.clipboard.writeText(window.location.href);
+    feedback.textContent = 'Link copied';
+    feedback.copyTimer = setTimeout(() => { feedback.textContent = ''; }, 2000);
+  } catch (e) {
+    const input = document.createElement('input');
+    input.readOnly = true; input.value = window.location.href; input.setAttribute('aria-label', 'Link to copy');
+    feedback.append(input); input.focus(); input.select();
+  }
+}
 function teamOptions(sel, selected) {
   const ids = Object.keys(M.teams).sort((a, b) => teamName(a).localeCompare(teamName(b)));
   sel.innerHTML = ids.map((id) => `<option value="${id}" ${id === selected ? 'selected' : ''}>${esc(teamName(id))} (${M.teams[id].games})</option>`).join('');
@@ -469,6 +563,7 @@ function refresh() {
   if (S.view === 'board') renderBoard();
   if (S.view === 'planner') renderPlanner();
   if (S.view === 'method') renderMethod();
+  syncHash();
 }
 
 async function main() {
@@ -482,7 +577,34 @@ async function main() {
   teamOptions($('#boardUs'), c9); teamOptions($('#boardThem'), opp);
   teamOptions($('#plannerUs'), c9); teamOptions($('#plannerThem'), opp);
   B.us = c9; B.them = opp;
+  const saved = hashToState(window.location.hash, M);
+  S.view = saved.view || S.view;
+  if (saved.since !== undefined) S.since = saved.since;
+  $('#since').value = S.since;
+  if (S.view === 'scout') {
+    if (saved.team) $('#scoutTeam').value = saved.team;
+    if (saved.us) $('#scoutUs').value = saved.us;
+  }
+  if (S.view === 'planner') {
+    if (saved.us) $('#plannerUs').value = saved.us;
+    if (saved.them) $('#plannerThem').value = saved.them;
+    if (saved.length) $('#plannerLength').value = String(saved.length);
+  }
+  if (S.view === 'board') {
+    if (saved.us) B.us = $('#boardUs').value = saved.us;
+    if (saved.them) B.them = $('#boardThem').value = saved.them;
+    if (saved.side) B.side = $('#boardSide').value = saved.side;
+    if (saved.game) { B.game = saved.game; $('#boardGame').value = String(saved.game); }
+    if (saved.replay) B.replay = saved.replay;
+    if (saved.search) $('#search').value = saved.search;
+  }
   fillReplays();
+  if (S.view === 'board') {
+    if (saved.used) B.used = new Set(saved.used);
+    if (saved.draft) B.draft = saved.draft;
+  }
+  document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.view === S.view));
+  document.querySelectorAll('.view').forEach((v) => v.classList.toggle('on', v.id === `view-${S.view}`));
   document.querySelectorAll('#tabs button').forEach((b) => b.addEventListener('click', () => {
     document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('on', x === b));
     S.view = b.dataset.view;
@@ -498,6 +620,9 @@ async function main() {
   $('#allGames').addEventListener('click', () => setSince(''));
   $('#recentGames').addEventListener('click', () => setSince(recent));
   $('#printReport').addEventListener('click', () => { $('#printReportContent').innerHTML = renderReport($('#scoutTeam').value, $('#scoutUs').value); window.print(); });
+  [['#copyScoutLink', '#scoutLinkFeedback'], ['#copyBoardLink', '#boardLinkFeedback'], ['#copyPlannerLink', '#plannerLinkFeedback']].forEach(([button, feedback]) => {
+    $(button).addEventListener('click', () => copyLink($(feedback)));
+  });
   $('#scoutTeam').addEventListener('change', refresh); $('#scoutUs').addEventListener('change', refresh);
   $('#plannerUs').addEventListener('change', refresh); $('#plannerThem').addEventListener('change', refresh); $('#plannerLength').addEventListener('change', refresh);
   $('#boardUs').addEventListener('change', (e) => { B.us = e.target.value; fillReplays(); renderBoard(); });
@@ -505,9 +630,9 @@ async function main() {
   $('#boardSide').addEventListener('change', (e) => { B.side = e.target.value; renderBoard(); });
   $('#boardGame').addEventListener('change', (e) => { B.game = Number(e.target.value); if (B.replay) replaySeries(B.replay); else renderBoard(); });
   $('#boardReplay').addEventListener('change', (e) => { B.replay = e.target.value; if (B.replay) replaySeries(B.replay); else { B.draft = []; B.used.clear(); renderBoard(); } });
-  $('#undo').addEventListener('click', () => { B.draft.pop(); renderBoard(); });
+  $('#undo').addEventListener('click', () => { B.draft.pop(); while (B.draft.length && !B.draft.at(-1)) B.draft.pop(); renderBoard(); });
   $('#reset').addEventListener('click', () => { B.draft = []; renderBoard(); });
-  $('#search').addEventListener('input', renderPool);
+  $('#search').addEventListener('input', () => { renderPool(); syncHash(); });
   refresh();
 }
 main();

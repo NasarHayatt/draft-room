@@ -15,6 +15,10 @@ main>[hidden]{display:none!important}
 .view{display:none}.view.on{display:block}
 .pickers{display:flex;flex-wrap:wrap;gap:14px;align-items:end;margin-bottom:14px}
 .pickers label{display:flex;flex-direction:column;gap:4px;color:var(--muted);font-size:12px}
+.copyLink{min-width:0;max-width:100%}
+.copyLinkFeedback{color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+.copyLinkFeedback:not(:empty){margin-top:4px}
+.copyLinkFeedback input{width:20rem;max-width:100%;font-size:12px}
 .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px}
 .card h3{margin:0 0 4px;font-size:15px}.card .sub{color:var(--muted);font-size:12px;margin-bottom:10px}

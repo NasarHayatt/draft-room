@@ -28,6 +28,10 @@
       <label>Opponent <select id="scoutTeam"></select></label>
       <label>Compare with <select id="scoutUs"></select></label>
       <button id="printReport">Print report</button>
+      <div class="copyLink">
+        <button type="button" id="copyScoutLink" aria-label="Copy scout report link" aria-describedby="scoutLinkFeedback">Copy link</button>
+        <div id="scoutLinkFeedback" class="copyLinkFeedback" role="status" aria-live="polite"></div>
+      </div>
     </div>
     <div id="scout"></div>
   </section>
@@ -40,6 +44,10 @@
       <label>Game <select id="boardGame"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select></label>
       <label>Replay a real series <select id="boardReplay"><option value="">(none)</option></select></label>
       <button id="undo">Undo</button><button id="reset">Clear draft</button>
+      <div class="copyLink">
+        <button type="button" id="copyBoardLink" aria-label="Copy draft board link" aria-describedby="boardLinkFeedback">Copy link</button>
+        <div id="boardLinkFeedback" class="copyLinkFeedback" role="status" aria-live="polite"></div>
+      </div>
     </div>
     <div class="boardGrid">
       <div>
@@ -61,6 +69,10 @@
       <label>Us <select id="plannerUs"></select></label>
       <label>Opponent <select id="plannerThem"></select></label>
       <label>Series <select id="plannerLength"><option value="3">Best of 3</option><option value="5">Best of 5</option></select></label>
+      <div class="copyLink">
+        <button type="button" id="copyPlannerLink" aria-label="Copy series planner link" aria-describedby="plannerLinkFeedback">Copy link</button>
+        <div id="plannerLinkFeedback" class="copyLinkFeedback" role="status" aria-live="polite"></div>
+      </div>
     </div>
     <div id="planner"></div>
   </section>
