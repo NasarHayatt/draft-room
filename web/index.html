@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Draft Room: Fearless scouting for League of Legends coaches</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="logo">DR</span><div><b>Draft Room</b><small>Fearless scouting for League of Legends coaches</small></div></div>
+  <nav id="tabs">
+    <button data-view="scout" class="on">Scout an opponent</button>
+    <button data-view="board">Fearless draft board</button>
+    <button data-view="method">How sure are we?</button>
+  </nav>
+  <div class="window">
+    <label>Games since <input type="date" id="since"></label>
+    <span id="sampleNote" class="muted"></span>
+  </div>
+</header>
+
+<main>
+  <section id="view-scout" class="view on">
+    <div class="pickers">
+      <label>Opponent <select id="scoutTeam"></select></label>
+      <label>Compare with <select id="scoutUs"></select></label>
+    </div>
+    <div id="scout"></div>
+  </section>
+
+  <section id="view-board" class="view">
+    <div class="pickers">
+      <label>Us <select id="boardUs"></select></label>
+      <label>Opponent <select id="boardThem"></select></label>
+      <label>We are <select id="boardSide"><option value="blue">Blue (first pick)</option><option value="red">Red</option></select></label>
+      <label>Game <select id="boardGame"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select></label>
+      <label>Replay a real series <select id="boardReplay"><option value="">(none)</option></select></label>
+      <button id="undo">Undo</button><button id="reset">Clear draft</button>
+    </div>
+    <div class="boardGrid">
+      <div>
+        <div id="board"></div>
+        <div id="winbar"></div>
+      </div>
+      <div id="advice"></div>
+    </div>
+    <div class="usedBox">
+      <div class="usedHead"><b>Fearless: already played this series</b> <span class="muted">Click a tile to add or remove it. These cannot be picked by either team.</span></div>
+      <div id="used"></div>
+    </div>
+    <input id="search" placeholder="Find a champion" autocomplete="off">
+    <div id="pool"></div>
+  </section>
+
+  <section id="view-method" class="view">
+    <div id="method"></div>
+  </section>
+</main>
+<footer class="muted">Built for the Cloud9 x JetBrains Sky's The Limit hackathon. Match data: official GRID esports data, used under the hackathon data licence and loaded locally, never bundled.</footer>
+<script src="app.js"></script>
+</body>
+</html>

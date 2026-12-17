@@ -1,0 +1,317 @@
+'use strict';
+// Draft Room. Everything is computed in the browser from model.json so every filter is live.
+
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const pct = (x) => `${Math.round(x * 100)}%`;
+const sig = (z) => 1 / (1 + Math.exp(-z));
+
+let M = null;          // model.json
+let GAMES = [];        // flat list of games, oldest first
+let CHAMPS = [];       // every champion seen
+const S = { since: '', view: 'scout' };
+const B = { us: null, them: null, side: 'blue', game: 1, used: new Set(), draft: [], replay: '' };
+
+// ---------- data ----------
+async function load() {
+  const res = await fetch('../data/model.json');
+  if (!res.ok) throw new Error('data/model.json not found. Run: python pipeline/extract_drafts.py && python pipeline/analytics.py');
+  M = await res.json();
+  for (const s of M.series) for (const g of s.games) GAMES.push({ ...g, series: s.id });
+  GAMES.sort((a, b) => (a.date + a.series + a.n).localeCompare(b.date + b.series + b.n));
+  CHAMPS = Object.keys(M.winModel.champForm).sort();
+}
+
+const teamName = (id) => M.teams[id]?.name || id;
+const gamesOf = (id) => GAMES.filter((g) => g.teams[id] && (!S.since || g.date >= S.since));
+const slotInfo = (i) => ({ side: M.order[i][0] === 'B' ? 'blue' : 'red', type: M.order[i][1] === 'b' ? 'ban' : 'pick', seq: i + 1 });
+
+function profile(id) {
+  const gs = gamesOf(id);
+  const p = { id, games: gs.length, wins: 0, side: { blue: [0, 0], red: [0, 0] }, picks: {}, bans: {}, against: {}, buckets: {}, players: {}, roster: new Set() };
+  const c = (o, k) => (o[k] ??= { n: 0, w: 0, p1: 0 });
+  for (const g of gs) {
+    const won = g.won[id];
+    p.wins += won;
+    p.side[g.side[id]][0] += 1; p.side[g.side[id]][1] += won;
+    const bk = g.n === 1 ? 'G1' : g.n === 2 ? 'G2' : 'G3+';
+    const b = (p.buckets[bk] ??= { games: 0, picks: {}, bans: {} });
+    b.games += 1;
+    for (const a of g.actions) {
+      if (a.team !== id) { if (a.type === 'ban') c(p.against, a.champ).n += 1; continue; }
+      if (a.type === 'ban') {
+        const x = c(p.bans, a.champ); x.n += 1; if (a.seq <= 6) x.p1 += 1;
+        b.bans[a.champ] = (b.bans[a.champ] || 0) + 1;
+      } else {
+        const x = c(p.picks, a.champ); x.n += 1; x.w += won; if (a.seq <= 12) x.p1 += 1;
+        b.picks[a.champ] = (b.picks[a.champ] || 0) + 1;
+        if (a.player) {
+          const pl = (p.players[a.player] ??= { games: 0, champs: {} });
+          pl.games += 1;
+          const pc = (pl.champs[a.champ] ??= { n: 0, w: 0 }); pc.n += 1; pc.w += won;
+        }
+      }
+    }
+  }
+  for (const g of gs.slice(-5)) for (const a of g.actions) if (a.team === id && a.player) p.roster.add(a.player);
+  return p;
+}
+const rankBy = (o, k = 'n') => Object.entries(o).sort((a, b) => b[1][k] - a[1][k] || a[0].localeCompare(b[0]));
+const topCount = (o) => Object.entries(o).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+
+// ---------- scout ----------
+function renderScout() {
+  const id = $('#scoutTeam').value; const us = $('#scoutUs').value;
+  const p = profile(id);
+  if (!p.games) { $('#scout').innerHTML = '<p class="muted">No games for this team in the chosen window.</p>'; return; }
+  const n = p.games;
+  const bans = rankBy(p.bans).slice(0, 12);
+  const picks = rankBy(p.picks).slice(0, 14);
+  const prio = rankBy(p.picks, 'p1').filter(([, v]) => v.p1).slice(0, 10);
+  const players = Object.entries(p.players).filter(([pl]) => p.roster.has(pl)).sort((a, b) => b[1].games - a[1].games);
+  const h2h = GAMES.filter((g) => g.teams[id] && g.teams[us] && (!S.since || g.date >= S.since));
+  const h2hW = h2h.reduce((s, g) => s + g.won[us], 0);
+
+  const ins = [];
+  if (bans[0]) ins.push(`Bans <b>${esc(bans[0][0])}</b> in ${bans[0][1].n} of ${n} games (${pct(bans[0][1].n / n)}), ${bans[0][1].p1} of them in the first ban phase.<small>Plan around losing it, or make them spend a ban elsewhere.</small>`);
+  if (prio[0]) ins.push(`First-phase priority: <b>${esc(prio[0][0])}</b>, taken in their first three picks ${prio[0][1].p1} times. Overall they are ${prio[0][1].w}-${prio[0][1].n - prio[0][1].w} with it.<small>A first-phase ban here takes away their most trusted early pick.</small>`);
+  const g1 = Object.keys(p.buckets.G1?.picks || {}); const g3 = p.buckets['G3+'];
+  if (g3 && g3.games >= 3) {
+    const newer = topCount(g3.picks).filter(([ch]) => !topCount(p.buckets.G1?.picks || {}).slice(0, 10).some(([x]) => x === ch)).slice(0, 4);
+    if (newer.length) ins.push(`Deep in a Fearless series (Game 3+, ${g3.games} games) they turn to <b>${newer.map(([ch, k]) => `${esc(ch)} (${k})`).join(', ')}</b>, champions outside their Game 1 top ten.<small>Prepare for these in Games 3 to 5; they rarely show them early.</small>`);
+  }
+  const thin = players.filter(([, v]) => v.games >= 8).map(([pl, v]) => ({ pl, g: v.games, d: Object.values(v.champs).filter((x) => x.n >= 2).length })).sort((a, b) => a.d - b.d)[0];
+  if (thin) ins.push({ warn: true, html: `Thinnest pool: <b>${esc(thin.pl)}</b> has only ${thin.d} champions with 2+ games across ${thin.g} games.<small>Under Fearless, each game they play burns part of that pool. Target bans at this player from Game 2.</small>` });
+  const ag = rankBy(p.against)[0];
+  if (ag) ins.push(`Other teams ban <b>${esc(ag[0])}</b> against them in ${ag[1].n} of ${n} games (${pct(ag[1].n / n)}): the league respects it.`);
+  const bs = p.side.blue, rs = p.side.red;
+  ins.push(`Side: ${bs[1]}-${bs[0] - bs[1]} on blue, ${rs[1]}-${rs[0] - rs[1]} on red.<small>Small samples; treat a gap under ten games as noise.</small>`);
+  if (us && us !== id) ins.push(`Head to head with ${esc(teamName(us))}: ${h2h.length ? `${h2hW}-${h2h.length - h2hW} in ${h2h.length} games` : 'no games in this window'}.`);
+
+  const row = (ch, v, extra) => `<tr><td>${esc(ch)}</td><td>${v.n}</td><td><div class="bar"><i style="width:${Math.min(100, (v.n / n) * 100)}%"></i></div></td><td>${pct(v.n / n)}</td>${extra}</tr>`;
+  const bucketCol = (k) => {
+    const b = p.buckets[k];
+    if (!b) return `<div><h4>${k}</h4><p class="muted">No games</p></div>`;
+    return `<div><h4>${k} <span class="muted">(${b.games} games)</span></h4><div class="muted" style="font-size:12px">Picks</div>${topCount(b.picks).slice(0, 6).map(([c, k2]) => `<span class="chip">${esc(c)} <em>${k2}</em></span>`).join('')}<div class="muted" style="font-size:12px;margin-top:6px">Bans</div>${topCount(b.bans).slice(0, 6).map(([c, k2]) => `<span class="chip">${esc(c)} <em>${k2}</em></span>`).join('')}</div>`;
+  };
+  $('#scout').innerHTML = `
+    <div class="headline"><h2>${esc(teamName(id))}</h2>
+      <div class="stat"><b>${n}</b><span>games in window</span></div>
+      <div class="stat"><b>${p.wins}-${n - p.wins}</b><span>record (${pct(p.wins / n)})</span></div>
+      <div class="stat"><b>${gamesOf(id)[0].date} to ${gamesOf(id).at(-1).date}</b><span>dates covered</span></div></div>
+    <ul class="insights">${ins.map((x) => typeof x === 'string' ? `<li>${x}</li>` : `<li class="warn">${x.html}</li>`).join('')}</ul>
+    <div class="cards">
+      <div class="card"><h3>What they ban</h3><div class="sub">Count and share of their ${n} games. P1 = first ban phase.</div>
+        <table><tr><th>Champion</th><th>Bans</th><th></th><th>Share</th><th>P1</th></tr>${bans.map(([c, v]) => row(c, v, `<td>${v.p1}</td>`)).join('')}</table></div>
+      <div class="card"><h3>What they pick</h3><div class="sub">W-L with the pick. P1 = picked in the first three picks.</div>
+        <table><tr><th>Champion</th><th>Picks</th><th></th><th>Share</th><th>W-L</th><th>P1</th></tr>${picks.map(([c, v]) => row(c, v, `<td>${v.w}-${v.n - v.w}</td><td>${v.p1}</td>`)).join('')}</table></div>
+      <div class="card" style="grid-column:1/-1"><h3>How their draft shifts through a Fearless series</h3><div class="sub">Every champion picked earlier in the series is locked for both teams, so pools shrink game by game.</div>
+        <div class="cols">${['G1', 'G2', 'G3+'].map(bucketCol).join('')}</div></div>
+      <div class="card" style="grid-column:1/-1"><h3>Player champion pools (current roster)</h3><div class="sub">Games on each champion and wins. Depth = champions with 2+ games.</div>
+        ${players.map(([pl, v]) => `<div class="player"><b>${esc(pl)}</b> <span class="muted">${v.games} games, depth ${Object.values(v.champs).filter((x) => x.n >= 2).length}</span><br>${Object.entries(v.champs).sort((a, b) => b[1].n - a[1].n).slice(0, 10).map(([c, x]) => `<span class="chip">${esc(c)} <em>${x.n} (${x.w}W)</em></span>`).join('')}</div>`).join('')}</div>
+    </div>`;
+}
+
+// ---------- win model ----------
+function rosterComfort(team, champ) {
+  const roster = profile(team).roster;
+  let best = 0;
+  for (const pl of roster) best = Math.max(best, M.winModel.comfort[`${pl}|${champ}`] || 0);
+  return Math.log1p(best);
+}
+function winProb(draft) {
+  const w = M.winModel.weights;
+  const blue = B.side === 'blue' ? B.us : B.them; const red = blue === B.us ? B.them : B.us;
+  const elo = (t) => M.winModel.elo[t] ?? 1500;
+  const form = { [blue]: 0, [red]: 0 }; const comf = { [blue]: [], [red]: [] };
+  draft.forEach((ch, i) => {
+    const s = slotInfo(i); if (s.type !== 'pick') return;
+    const t = s.side === 'blue' ? blue : red;
+    form[t] += (M.winModel.champForm[ch] ?? 0.5) - 0.5;
+    comf[t].push(rosterComfort(t, ch));
+  });
+  const mean = (x) => (x.length ? x.reduce((a, b) => a + b, 0) / x.length : 0);
+  const z = w[0] + w[1] * (elo(blue) - elo(red)) / 400 + w[2] * (form[blue] - form[red]) + w[3] * (mean(comf[blue]) - mean(comf[red]));
+  const pBlue = sig(z);
+  return B.side === 'blue' ? pBlue : 1 - pBlue;
+}
+
+// ---------- board ----------
+const unavailable = (ch) => B.used.has(ch) || B.draft.includes(ch);
+
+function threatList(team, n) {
+  const p = profile(team); const g = Math.max(1, p.games);
+  const deep = n >= 3 && p.buckets['G3+']?.games >= 5 ? p.buckets['G3+'] : null;
+  return CHAMPS.filter((c) => !unavailable(c)).map((c) => {
+    const v = p.picks[c] || { n: 0, w: 0, p1: 0 };
+    const wr = (v.w + 1) / (v.n + 2);
+    let score = (v.n / g) * (0.5 + wr) + 0.5 * (v.p1 / g);
+    if (deep) score += 0.6 * ((deep.picks[c] || 0) / deep.games);
+    const why = [];
+    if (v.n) why.push(`picked in ${v.n} of ${p.games} games (${pct(v.n / g)}), won ${v.w}`);
+    if (v.p1) why.push(`${v.p1} first-phase picks`);
+    if (deep && deep.picks[c]) why.push(`${deep.picks[c]} picks in Game 3+`);
+    const owner = Object.entries(p.players).filter(([pl]) => p.roster.has(pl)).map(([pl, x]) => [pl, x.champs[c]?.n || 0]).sort((a, b) => b[1] - a[1])[0];
+    if (owner && owner[1] >= 2) why.push(`${owner[0]} has ${owner[1]} games on it`);
+    return { c, score, why };
+  }).filter((x) => x.score > 0).sort((a, b) => b.score - a.score);
+}
+function banHabit(team) {
+  const p = profile(team); const g = Math.max(1, p.games);
+  return rankBy(p.bans).filter(([c]) => !unavailable(c)).map(([c, v]) => ({ c, score: v.n / g, why: [`banned in ${v.n} of ${p.games} games (${pct(v.n / g)})`] }));
+}
+function ourPicks() {
+  const p = profile(B.us); const g = Math.max(1, p.games);
+  const threat = new Map(threatList(B.them, B.game).slice(0, 15).map((x, i) => [x.c, 1 - i / 15]));
+  const base = winProb(B.draft);
+  return CHAMPS.filter((c) => !unavailable(c)).map((c) => {
+    const v = p.picks[c] || { n: 0, w: 0 };
+    const comfort = rosterComfort(B.us, c);
+    const after = winProb([...B.draft, c]);
+    const score = (v.n / g) * (0.5 + (v.w + 1) / (v.n + 2)) + 0.25 * comfort + 2 * (after - base) + 0.3 * (threat.get(c) || 0);
+    const why = [];
+    if (v.n) why.push(`we picked it ${v.n} times, won ${v.w}`);
+    if (comfort) why.push(`roster has up to ${Math.round(Math.expm1(comfort))} games on it`);
+    if (threat.has(c)) why.push('also denies one of their top picks');
+    return { c, score, why, delta: after - base };
+  }).sort((a, b) => b.score - a.score);
+}
+
+function renderBoard() {
+  const next = B.draft.length;
+  const wp = winProb(B.draft);
+  const sideTeam = (side) => (side === B.side ? B.us : B.them);
+  const col = (side) => `<div class="side ${side}"><h3>${esc(teamName(sideTeam(side)))} <span class="muted">${side}</span></h3><div class="slots">${M.order.map((_, i) => i).filter((i) => slotInfo(i).side === side).map((i) => {
+    const s = slotInfo(i); const ch = B.draft[i];
+    let delta = '';
+    if (ch && s.type === 'pick') { const d = winProb(B.draft.slice(0, i + 1)) - winProb(B.draft.slice(0, i)); delta = `<span class="delta ${d >= 0 ? 'up' : 'down'}">${d >= 0 ? '+' : ''}${(d * 100).toFixed(1)}</span>`; }
+    return `<div class="slot ${s.type} ${i === next ? 'next' : ''}"><span><span class="tag">${s.seq}. ${s.type}</span> <b>${esc(ch || '')}</b></span>${delta}</div>`;
+  }).join('')}</div></div>`;
+  $('#board').innerHTML = col('blue') + col('red');
+  $('#winbar').innerHTML = `<div class="muted" style="font-size:12px;margin-bottom:6px">Model win chance for ${esc(teamName(B.us))} (team strength + draft so far). Numbers next to picks: change in our chance, in points.</div>
+    <div class="wb"><div class="b" style="width:${(B.side === 'blue' ? wp : 1 - wp) * 100}%">${esc(teamName(sideTeam('blue')))} ${pct(B.side === 'blue' ? wp : 1 - wp)}</div><div class="r">${pct(B.side === 'blue' ? 1 - wp : wp)} ${esc(teamName(sideTeam('red')))}</div></div>
+    <div class="muted" style="font-size:12px;margin-top:6px">Tested on 336 later games it never saw: right ${pct(M.winModel.evaluation.model.accuracy)} of the time. The draft moves it only a little; see "How sure are we?".</div>`;
+
+  let advice = '';
+  if (next >= 20) {
+    advice = `<div class="card"><h3>Draft complete</h3><div class="sub">Final model chance for ${esc(teamName(B.us))}: ${pct(wp)}.</div></div>`;
+  } else {
+    const s = slotInfo(next); const ours = s.side === B.side;
+    let list; let title; let sub;
+    if (ours && s.type === 'ban') { list = threatList(B.them, B.game); title = `Your ban (${s.seq})`; sub = `Their most valuable champions still open, from ${profile(B.them).games} games in the window${B.game >= 3 ? ', weighted toward what they play in Game 3+' : ''}.`; }
+    else if (ours) { list = ourPicks(); title = `Your pick (${s.seq})`; sub = 'Our comfort, roster experience, change in win chance, and denial value.'; }
+    else if (s.type === 'ban') { list = banHabit(B.them); title = `Their ban (${s.seq}): what to expect`; sub = 'Their ban habits among champions still open.'; }
+    else { list = threatList(B.them, B.game); title = `Their pick (${s.seq}): what to expect`; sub = 'Their likeliest picks still open.'; }
+    advice = `<div class="card"><h3>${title}</h3><div class="sub">${sub} Click one to put it in the draft.</div>${list.slice(0, 8).map((x) => `<div class="rec" data-c="${esc(x.c)}"><b>${esc(x.c)}</b><small>${esc(x.why.join('; ') || 'little history')}</small>${x.delta !== undefined ? `<small class="${x.delta >= 0 ? 'up' : 'down'}">${x.delta >= 0 ? '+' : ''}${(x.delta * 100).toFixed(1)} pts</small>` : ''}</div>`).join('')}</div>`;
+  }
+  const them = profile(B.them);
+  const pools = Object.entries(them.players).filter(([pl]) => them.roster.has(pl)).sort((a, b) => b[1].games - a[1].games).map(([pl, v]) => {
+    const champs = Object.entries(v.champs).sort((a, b) => b[1].n - a[1].n).slice(0, 8);
+    const left = champs.filter(([c]) => !unavailable(c)).length;
+    return `<div class="player"><b>${esc(pl)}</b> <span class="muted">${left} of top ${champs.length} still open</span><br>${champs.map(([c, x]) => `<span class="chip ${unavailable(c) ? 'gone' : ''}">${esc(c)} <em>${x.n}</em></span>`).join('')}</div>`;
+  }).join('');
+  advice += `<div class="card"><h3>${esc(teamName(B.them))} pools under Fearless</h3><div class="sub">Struck through = used earlier in the series or already in this draft.</div>${pools}</div>`;
+  $('#advice').innerHTML = advice;
+  document.querySelectorAll('#advice .rec').forEach((el) => el.addEventListener('click', () => add(el.dataset.c)));
+  $('#used').innerHTML = [...B.used].sort().map((c) => `<span class="chip" data-c="${esc(c)}" style="cursor:pointer">${esc(c)} <em>x</em></span>`).join('') || '<span class="muted">Game 1: nothing used yet.</span>';
+  document.querySelectorAll('#used .chip').forEach((el) => el.addEventListener('click', () => { B.used.delete(el.dataset.c); renderBoard(); }));
+  renderPool();
+}
+function renderPool() {
+  const q = $('#search').value.trim().toLowerCase();
+  $('#pool').innerHTML = CHAMPS.filter((c) => !q || c.toLowerCase().includes(q)).map((c) => `<div class="tile ${B.draft.includes(c) ? 'off' : ''} ${B.used.has(c) ? 'used' : ''}" data-c="${esc(c)}">${esc(c)}<small>form ${pct(M.winModel.champForm[c] ?? 0.5)}</small></div>`).join('');
+  document.querySelectorAll('#pool .tile').forEach((el) => el.addEventListener('click', (e) => {
+    const c = el.dataset.c;
+    if (e.shiftKey || B.used.has(c)) { B.used.has(c) ? B.used.delete(c) : B.used.add(c); renderBoard(); return; }
+    add(c);
+  }));
+}
+function add(c) {
+  if (unavailable(c) || B.draft.length >= 20) return;
+  B.draft.push(c); renderBoard();
+}
+
+function replaySeries(id) {
+  const s = M.series.find((x) => x.id === id); if (!s) return;
+  const g = s.games.find((x) => x.n === Number(B.game)) || s.games[0];
+  B.game = g.n; $('#boardGame').value = String(g.n);
+  B.them = Object.keys(g.teams).find((t) => t !== B.us);
+  $('#boardThem').value = B.them;
+  B.side = g.side[B.us]; $('#boardSide').value = B.side;
+  B.used = new Set(s.games.filter((x) => x.n < g.n).flatMap((x) => x.actions.filter((a) => a.type === 'pick').map((a) => a.champ)));
+  B.draft = g.actions.map((a) => a.champ);
+  renderBoard();
+}
+function fillReplays() {
+  const list = M.series.filter((s) => s.games[0].teams[B.us]).slice().reverse();
+  $('#boardReplay').innerHTML = '<option value="">(none)</option>' + list.map((s) => {
+    const g = s.games[0]; const opp = Object.keys(g.teams).find((t) => t !== B.us);
+    return `<option value="${s.id}">${g.date} vs ${esc(teamName(opp))} (${s.games.length} games)</option>`;
+  }).join('');
+}
+
+// ---------- method ----------
+function renderMethod() {
+  const e = M.winModel.evaluation;
+  const k = (t, v, s) => `<div class="card"><div class="muted" style="font-size:12px">${t}</div><b style="font-size:22px">${v}</b><div class="muted" style="font-size:12px">${s}</div></div>`;
+  $('#method').innerHTML = `<div class="method">
+    <h2>How sure are we?</h2>
+    <p>Every number in Draft Room comes with its sample size. Below is how the win model did on games it had never seen: it was fitted on games up to ${esc(e.testFrom)} and then asked to predict the ${e.testGames} games from ${esc(e.testFrom)} to ${esc(e.testTo)}, using only information available before each game.</p>
+    <div class="kpis">
+      ${k('Team strength + draft', pct(e.model.accuracy), `log loss ${e.model.logLoss}, Brier ${e.model.brier}`)}
+      ${k('Team strength only', pct(e.teamStrengthOnly.accuracy), `log loss ${e.teamStrengthOnly.logLoss}, Brier ${e.teamStrengthOnly.brier}`)}
+      ${k('Coin flip', pct(e.coinFlip.accuracy), `log loss ${e.coinFlip.logLoss}`)}
+      ${k('Blue side wins', pct(e.blueWinRate), 'in the training games')}
+    </div>
+    <p><b>What this means for a coach:</b> in pro play, who the teams are explains most of the result. The draft adds a small, real edge (lower log loss than team strength alone) but should not be read as a verdict. That is why Draft Room leads with scouting evidence and Fearless pool pressure, and shows the win chance as one signal among several.</p>
+    <h3>Calibration on unseen games</h3>
+    <table><tr><th>Predicted range</th><th>Games</th><th>Predicted average</th><th>Actual win rate</th></tr>${e.calibration.map((c) => `<tr><td>${pct(c.from)} to ${pct(c.to)}</td><td>${c.games}</td><td>${pct(c.predicted)}</td><td>${pct(c.actual)}</td></tr>`).join('')}</table>
+    <h3>Data notes</h3>
+    <ul>
+      <li>${M.counts.series} series and ${M.counts.validGames} games with a complete 20-step draft and a valid result. Games with missing draft events or flagged invalid by the data provider are left out.</li>
+      <li>In 240 games the side label is reversed: the team marked red drafts in the blue order. Draft Room takes each team's side from the draft order itself.</li>
+      <li>Every series in the data is Fearless: no champion is picked twice in a series by either team. Teams have on average ${M.fearless.G3?.avgChampsAlreadyUsed ?? '?'} champions locked by Game 3 and ${M.fearless['G4-5']?.avgChampsAlreadyUsed ?? '?'} by Games 4 and 5.</li>
+    </ul></div>`;
+}
+
+// ---------- wiring ----------
+function teamOptions(sel, selected) {
+  const ids = Object.keys(M.teams).sort((a, b) => teamName(a).localeCompare(teamName(b)));
+  sel.innerHTML = ids.map((id) => `<option value="${id}" ${id === selected ? 'selected' : ''}>${esc(teamName(id))} (${M.teams[id].games})</option>`).join('');
+}
+function refresh() {
+  const n = GAMES.filter((g) => !S.since || g.date >= S.since).length;
+  $('#sampleNote').textContent = `${n} games in window`;
+  if (S.view === 'scout') renderScout();
+  if (S.view === 'board') renderBoard();
+  if (S.view === 'method') renderMethod();
+}
+
+async function main() {
+  try { await load(); } catch (e) { document.querySelector('main').innerHTML = `<p>${esc(e.message)}</p>`; return; }
+  const c9 = Object.keys(M.teams).find((id) => /cloud9/i.test(teamName(id))) || Object.keys(M.teams)[0];
+  const lastOpp = GAMES.filter((g) => g.teams[c9]).at(-1);
+  const opp = lastOpp ? Object.keys(lastOpp.teams).find((t) => t !== c9) : Object.keys(M.teams)[1];
+  teamOptions($('#scoutTeam'), opp); teamOptions($('#scoutUs'), c9);
+  teamOptions($('#boardUs'), c9); teamOptions($('#boardThem'), opp);
+  B.us = c9; B.them = opp;
+  fillReplays();
+  document.querySelectorAll('#tabs button').forEach((b) => b.addEventListener('click', () => {
+    document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('on', x === b));
+    S.view = b.dataset.view;
+    document.querySelectorAll('.view').forEach((v) => v.classList.toggle('on', v.id === `view-${S.view}`));
+    refresh();
+  }));
+  $('#since').addEventListener('change', (e) => { S.since = e.target.value; refresh(); });
+  $('#scoutTeam').addEventListener('change', refresh); $('#scoutUs').addEventListener('change', refresh);
+  $('#boardUs').addEventListener('change', (e) => { B.us = e.target.value; fillReplays(); renderBoard(); });
+  $('#boardThem').addEventListener('change', (e) => { B.them = e.target.value; renderBoard(); });
+  $('#boardSide').addEventListener('change', (e) => { B.side = e.target.value; renderBoard(); });
+  $('#boardGame').addEventListener('change', (e) => { B.game = Number(e.target.value); if (B.replay) replaySeries(B.replay); else renderBoard(); });
+  $('#boardReplay').addEventListener('change', (e) => { B.replay = e.target.value; if (B.replay) replaySeries(B.replay); else { B.draft = []; B.used.clear(); renderBoard(); } });
+  $('#undo').addEventListener('click', () => { B.draft.pop(); renderBoard(); });
+  $('#reset').addEventListener('click', () => { B.draft = []; renderBoard(); });
+  $('#search').addEventListener('input', renderPool);
+  refresh();
+}
+main();

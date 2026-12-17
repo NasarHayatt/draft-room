@@ -1,0 +1,12 @@
+# Licensed match data and anything derived from it must never be committed
+stl-hackathon-2026-grid-starter/
+data/
+*.zst
+*.jsonl
+*.parquet
+*.sqlite
+*.duckdb
+*.csv
+__pycache__/
+node_modules/
+.env
