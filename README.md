@@ -62,9 +62,19 @@ python -m http.server 8899
 
 Open http://127.0.0.1:8899/web/. Set `STL_DATA_DIR` if the data lives somewhere else.
 
+## Password-protected demo
+
+If the data licence permits hosting the demo, create the encrypted model with the already-installed `cryptography` package:
+
+```
+python pipeline/encrypt_model.py <input model.json> web/model.enc <password>
+```
+
+Publish only the web files, including `model.enc`, and never publish the plaintext model or source data. Serve the demo over HTTPS (or localhost for testing); Web Crypto requires a secure context. Share a strong password separately. The command-line password may be visible in shell history and process listings. Anyone who can unlock the demo can recover the decrypted data, so password protection does not replace licence restrictions.
+
 ## Tests
 
-With pytest, numpy and Node.js installed, run:
+With pytest, numpy, cryptography and Node.js 22+ installed, run:
 
 ```
 python -m pytest -q

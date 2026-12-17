@@ -22,10 +22,63 @@ const S = { since: '', view: 'scout' };
 const B = { us: null, them: null, side: 'blue', game: 1, used: new Set(), draft: [], replay: '' };
 
 // ---------- data ----------
+async function decryptModel(envelope, password) {
+  if (envelope.v !== 1 || envelope.kdf !== 'pbkdf2-sha256' || envelope.iter !== 310000) throw new Error('Unsupported encrypted model format');
+  const bytes = (value) => Uint8Array.from(atob(value), (c) => c.charCodeAt(0));
+  const salt = bytes(envelope.salt), iv = bytes(envelope.iv), ct = bytes(envelope.ct);
+  if (salt.length !== 16 || iv.length !== 12 || ct.length < 16) throw new Error('Invalid encrypted model');
+  const material = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveKey']);
+  const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: envelope.iter }, material, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+  const compressed = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ct);
+  const stream = new Blob([compressed]).stream().pipeThrough(new DecompressionStream('gzip'));
+  return JSON.parse(await new Response(stream).text());
+}
+
+function unlockModel(envelope) {
+  const main = document.querySelector('main');
+  const views = Array.from(main.children, (element) => ({ element, hidden: element.hidden }));
+  views.forEach(({ element }) => { element.hidden = true; });
+  const panel = document.createElement('div');
+  panel.className = 'unlock card';
+  panel.innerHTML = `<form><p>This demo uses licensed match data. Enter the password from the testing instructions.</p>
+    <label>Password <input type="password" autocomplete="off"></label>
+    <button type="submit">Unlock</button><p class="unlockError" role="alert"></p></form>`;
+  main.append(panel);
+  const form = panel.querySelector('form'), input = panel.querySelector('input');
+  const button = panel.querySelector('button'), error = panel.querySelector('.unlockError');
+  input.focus();
+  return new Promise((resolve) => {
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (button.disabled) return;
+      button.disabled = true; error.textContent = '';
+      try {
+        const model = await decryptModel(envelope, input.value);
+        input.value = '';
+        panel.remove();
+        views.forEach(({ element, hidden }) => { element.hidden = hidden; });
+        resolve(model);
+      } catch (e) {
+        input.value = '';
+        error.textContent = e.name === 'OperationError' ? 'Wrong password' : 'Unable to unlock this model in this browser.';
+        button.disabled = false;
+        input.focus();
+      }
+    });
+  });
+}
+
 async function load() {
-  const res = await fetch('../data/model.json');
-  if (!res.ok) throw new Error('data/model.json not found. Run: python pipeline/extract_drafts.py && python pipeline/analytics.py');
-  M = await res.json();
+  try {
+    const res = await fetch('../data/model.json');
+    if (!res.ok) throw new Error('Local model unavailable');
+    M = await res.json();
+  } catch (e) {
+    let res;
+    try { res = await fetch('model.enc'); } catch (error) { /* Report the usual missing-model error below. */ }
+    if (!res?.ok) throw new Error('data/model.json not found. Run: python pipeline/extract_drafts.py && python pipeline/analytics.py');
+    M = await unlockModel(await res.json());
+  }
   for (const s of M.series) for (const g of s.games) GAMES.push({ ...g, series: s.id });
   GAMES.sort((a, b) => (a.date + a.series + a.n).localeCompare(b.date + b.series + b.n));
   CHAMPS = Object.keys(M.winModel.champForm).sort();
