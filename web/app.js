@@ -165,8 +165,8 @@ function threatList(team, n) {
     if (deep) score += 0.6 * ((deep.picks[c] || 0) / deep.games);
     const why = [];
     if (v.n) why.push(`picked in ${v.n} of ${p.games} games (${pct(v.n / g)}), won ${v.w}`);
-    if (v.p1) why.push(`${v.p1} first-phase picks`);
-    if (deep && deep.picks[c]) why.push(`${deep.picks[c]} picks in Game 3+`);
+    if (v.p1) why.push(`${v.p1} first-phase pick${v.p1 === 1 ? "" : "s"}`);
+    if (deep && deep.picks[c]) why.push(`${deep.picks[c]} pick${deep.picks[c] === 1 ? "" : "s"} in Game 3+`);
     const owner = Object.entries(p.players).filter(([pl]) => p.roster.has(pl)).map(([pl, x]) => [pl, x.champs[c]?.n || 0]).sort((a, b) => b[1] - a[1])[0];
     if (owner && owner[1] >= 2) why.push(`${owner[0]} has ${owner[1]} games on it`);
     return { c, score, why };
